@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../domain/models/shopping_item.dart';
 
 /// Interactive tile representing a single shopping item with instant checkbox toggling,
 /// animated strike-through styling, integer quantity stepper with up/down arrows and manual input,
-/// detail chip, and swipe-to-delete dismissal.
+/// detail chip, multi-selection support, and swipe-to-delete dismissal.
 class ShoppingItemTile extends StatelessWidget {
   final ShoppingItem item;
   final PastelPalette palette;
@@ -12,6 +13,10 @@ class ShoppingItemTile extends StatelessWidget {
   final ValueChanged<int>? onAmountChanged;
   final ValueChanged<double?>? onPriceChanged;
   final VoidCallback onDelete;
+  final bool isSelectionMode;
+  final bool isSelected;
+  final VoidCallback? onToggleSelect;
+  final VoidCallback? onLongPress;
 
   const ShoppingItemTile({
     super.key,
@@ -21,6 +26,10 @@ class ShoppingItemTile extends StatelessWidget {
     this.onAmountChanged,
     this.onPriceChanged,
     required this.onDelete,
+    this.isSelectionMode = false,
+    this.isSelected = false,
+    this.onToggleSelect,
+    this.onLongPress,
   });
 
   Future<void> _showPriceInputDialog(
@@ -122,7 +131,9 @@ class ShoppingItemTile extends StatelessWidget {
 
     return Dismissible(
       key: Key('item_${item.id}'),
-      direction: DismissDirection.endToStart,
+      direction: isSelectionMode
+          ? DismissDirection.none
+          : DismissDirection.endToStart,
       onDismissed: (_) => onDelete(),
       background: Container(
         alignment: Alignment.centerRight,
@@ -137,206 +148,246 @@ class ShoppingItemTile extends StatelessWidget {
           size: 24,
         ),
       ),
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3.5),
-        padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 9.0),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: isDark ? 0.05 : 0.40),
-          borderRadius: BorderRadius.circular(14.0),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: isDark ? 0.08 : 0.40),
-            width: 0.8,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            // Top Row: Checkbox, Name, and Delete Button
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                // Smooth custom Checkbox
-                Transform.scale(
-                  scale: 1.15,
-                  child: Checkbox(
-                    value: item.isCompleted,
-                    activeColor: accentColor,
-                    checkColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6.0),
-                    ),
-                    side: BorderSide(
-                      color: item.isCompleted
-                          ? accentColor
-                          : (isDark
-                                    ? AppColors.textSecondaryDark
-                                    : AppColors.textSecondaryLight)
-                                .withValues(alpha: 0.5),
-                      width: 1.5,
-                    ),
-                    onChanged: (bool? value) {
-                      if (value != null) {
-                        onToggleCompleted(value);
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8.0),
-
-                // Item Name (expands across full remaining width)
-                Expanded(
-                  child: Text(
-                    item.name,
-                    style: TextStyle(
-                      fontSize: 16.0,
-                      fontWeight: item.isCompleted
-                          ? FontWeight.w500
-                          : FontWeight.w700,
-                      color: item.isCompleted
-                          ? textColor.withValues(alpha: 0.45)
-                          : textColor,
-                      decoration: item.isCompleted
-                          ? TextDecoration.lineThrough
-                          : null,
-                      decorationColor: textColor.withValues(alpha: 0.45),
-                    ),
-                  ),
-                ),
-
-                // Direct delete item button at top right
-                IconButton(
-                  icon: Icon(
-                    Icons.close_rounded,
-                    size: 17.0,
-                    color: textColor.withValues(alpha: 0.35),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.only(left: 4.0),
-                  constraints: const BoxConstraints(
-                    minWidth: 26.0,
-                    minHeight: 26.0,
-                  ),
-                  tooltip: 'Eliminar producto',
-                  onPressed: onDelete,
-                ),
-              ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: isSelectionMode ? onToggleSelect : null,
+        onLongPress: !isSelectionMode && onLongPress != null
+            ? () {
+                HapticFeedback.mediumImpact();
+                onLongPress!();
+              }
+            : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          margin: const EdgeInsets.symmetric(vertical: 3.5),
+          padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 9.0),
+          decoration: BoxDecoration(
+            color: isSelectionMode && isSelected
+                ? accentColor.withValues(alpha: isDark ? 0.22 : 0.14)
+                : Colors.white.withValues(alpha: isDark ? 0.05 : 0.40),
+            borderRadius: BorderRadius.circular(14.0),
+            border: Border.all(
+              color: isSelectionMode && isSelected
+                  ? accentColor
+                  : Colors.white.withValues(alpha: isDark ? 0.08 : 0.40),
+              width: isSelectionMode && isSelected ? 1.5 : 0.8,
             ),
-
-            // Bottom Section: Stepper, Quantity/Unit, Price, and Subtotal in responsive Wrap
-            Padding(
-              padding: const EdgeInsets.only(left: 48.0, top: 2.0, bottom: 2.0),
-              child: Wrap(
-                spacing: 8.0,
-                runSpacing: 6.0,
-                crossAxisAlignment: WrapCrossAlignment.center,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              // Top Row: Selection indicator or Checkbox, Name, and Delete Button
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
-                  // Integer Stepper Counter
-                  _ItemAmountStepper(
-                    item: item,
-                    accentColor: accentColor,
-                    isDark: isDark,
-                    onAmountChanged: onAmountChanged,
-                  ),
-
-                  // Free-text Detail / Unit Chip if available (e.g. "kg", "paquetes")
-                  if (item.quantity != null && item.quantity!.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7.0,
-                        vertical: 3.0,
+                  if (isSelectionMode)
+                    Padding(
+                      padding: const EdgeInsets.all(6.0),
+                      child: Icon(
+                        isSelected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: 26.0,
+                        color: isSelected
+                            ? accentColor
+                            : (isDark
+                                      ? AppColors.textSecondaryDark
+                                      : AppColors.textSecondaryLight)
+                                  .withValues(alpha: 0.55),
                       ),
-                      decoration: BoxDecoration(
-                        color: accentColor.withValues(
-                          alpha: isDark ? 0.20 : 0.12,
+                    )
+                  else
+                    // Smooth custom Checkbox
+                    Transform.scale(
+                      scale: 1.15,
+                      child: Checkbox(
+                        value: item.isCompleted,
+                        activeColor: accentColor,
+                        checkColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6.0),
                         ),
-                        borderRadius: BorderRadius.circular(8.0),
-                        border: Border.all(
-                          color: accentColor.withValues(
-                            alpha: isDark ? 0.35 : 0.25,
-                          ),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Text(
-                        item.quantity!,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: accentColor,
-                        ),
-                      ),
-                    ),
-
-                  // Interactive Price Chip (Optional unit price)
-                  InkWell(
-                    onTap: !item.isCompleted
-                        ? () => _showPriceInputDialog(context, accentColor)
-                        : null,
-                    borderRadius: BorderRadius.circular(8.0),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6.0,
-                        vertical: 3.0,
-                      ),
-                      decoration: BoxDecoration(
-                        color: item.price != null
-                            ? accentColor.withValues(
-                                alpha: isDark ? 0.22 : 0.15,
-                              )
-                            : Colors.white.withValues(
-                                alpha: isDark ? 0.08 : 0.40,
-                              ),
-                        borderRadius: BorderRadius.circular(8.0),
-                        border: Border.all(
-                          color: item.price != null
-                              ? accentColor.withValues(
-                                  alpha: isDark ? 0.45 : 0.35,
-                                )
+                        side: BorderSide(
+                          color: item.isCompleted
+                              ? accentColor
                               : (isDark
-                                  ? AppColors.borderDark
-                                  : AppColors.borderLight),
-                          width: 0.8,
+                                        ? AppColors.textSecondaryDark
+                                        : AppColors.textSecondaryLight)
+                                    .withValues(alpha: 0.5),
+                          width: 1.5,
                         ),
+                        onChanged: (bool? value) {
+                          if (value != null) {
+                            onToggleCompleted(value);
+                          }
+                        },
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.attach_money_rounded,
-                            size: 13.0,
-                            color: item.price != null
-                                ? accentColor
-                                : textColor.withValues(alpha: 0.45),
-                          ),
-                          if (item.price != null)
-                            Text(
-                              item.price!.toStringAsFixed(2),
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: accentColor,
-                              ),
-                            ),
-                        ],
+                    ),
+                  const SizedBox(width: 8.0),
+
+                  // Item Name (expands across full remaining width)
+                  Expanded(
+                    child: Text(
+                      item.name,
+                      style: TextStyle(
+                        fontSize: 16.0,
+                        fontWeight: item.isCompleted
+                            ? FontWeight.w500
+                            : FontWeight.w700,
+                        color: item.isCompleted
+                            ? textColor.withValues(alpha: 0.45)
+                            : textColor,
+                        decoration: item.isCompleted
+                            ? TextDecoration.lineThrough
+                            : null,
+                        decorationColor: textColor.withValues(alpha: 0.45),
                       ),
                     ),
                   ),
 
-                  // Subtotal calculation if amount > 1 and price != null
-                  if (item.price != null && item.amount > 1)
-                    Text(
-                      '(\$${(item.price! * item.amount).toStringAsFixed(2)})',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: textColor.withValues(alpha: 0.55),
+                  // Direct delete item button at top right (hidden while selecting)
+                  if (!isSelectionMode)
+                    IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 17.0,
+                        color: textColor.withValues(alpha: 0.35),
                       ),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.only(left: 4.0),
+                      constraints: const BoxConstraints(
+                        minWidth: 26.0,
+                        minHeight: 26.0,
+                      ),
+                      tooltip: 'Eliminar producto',
+                      onPressed: onDelete,
                     ),
                 ],
               ),
-            ),
-          ],
+
+              // Bottom Section: Stepper, Quantity/Unit, Price, and Subtotal in responsive Wrap
+              AbsorbPointer(
+                absorbing: isSelectionMode,
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    left: 48.0,
+                    top: 2.0,
+                    bottom: 2.0,
+                  ),
+                  child: Wrap(
+                    spacing: 8.0,
+                    runSpacing: 6.0,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      // Integer Stepper Counter
+                      _ItemAmountStepper(
+                        item: item,
+                        accentColor: accentColor,
+                        isDark: isDark,
+                        onAmountChanged: onAmountChanged,
+                      ),
+
+                      // Free-text Detail / Unit Chip if available (e.g. "kg", "paquetes")
+                      if (item.quantity != null && item.quantity!.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7.0,
+                            vertical: 3.0,
+                          ),
+                          decoration: BoxDecoration(
+                            color: accentColor.withValues(
+                              alpha: isDark ? 0.20 : 0.12,
+                            ),
+                            borderRadius: BorderRadius.circular(8.0),
+                            border: Border.all(
+                              color: accentColor.withValues(
+                                alpha: isDark ? 0.35 : 0.25,
+                              ),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            item.quantity!,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: accentColor,
+                            ),
+                          ),
+                        ),
+
+                      // Interactive Price Chip (Optional unit price)
+                      InkWell(
+                        onTap: !item.isCompleted
+                            ? () => _showPriceInputDialog(context, accentColor)
+                            : null,
+                        borderRadius: BorderRadius.circular(8.0),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6.0,
+                            vertical: 3.0,
+                          ),
+                          decoration: BoxDecoration(
+                            color: item.price != null
+                                ? accentColor.withValues(
+                                    alpha: isDark ? 0.22 : 0.15,
+                                  )
+                                : Colors.white.withValues(
+                                    alpha: isDark ? 0.08 : 0.40,
+                                  ),
+                            borderRadius: BorderRadius.circular(8.0),
+                            border: Border.all(
+                              color: item.price != null
+                                  ? accentColor.withValues(
+                                      alpha: isDark ? 0.45 : 0.35,
+                                    )
+                                  : (isDark
+                                      ? AppColors.borderDark
+                                      : AppColors.borderLight),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.attach_money_rounded,
+                                size: 13.0,
+                                color: item.price != null
+                                    ? accentColor
+                                    : textColor.withValues(alpha: 0.45),
+                              ),
+                              if (item.price != null)
+                                Text(
+                                  item.price!.toStringAsFixed(2),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: accentColor,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Subtotal calculation if amount > 1 and price != null
+                      if (item.price != null && item.amount > 1)
+                        Text(
+                          '(\$${(item.price! * item.amount).toStringAsFixed(2)})',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: textColor.withValues(alpha: 0.55),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
