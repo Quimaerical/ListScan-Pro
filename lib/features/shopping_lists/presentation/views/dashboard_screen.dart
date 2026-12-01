@@ -166,7 +166,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               NavigationDestination(
                 icon: Icon(Icons.folder_open_outlined, size: 26),
                 selectedIcon: Icon(Icons.folder_open_rounded, size: 26),
-                label: 'Archivos',
+                label: 'Importar',
               ),
               NavigationDestination(
                 icon: Icon(Icons.settings_outlined, size: 26),
