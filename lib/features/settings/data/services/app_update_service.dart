@@ -9,8 +9,8 @@ class AppUpdateService {
 
   AppUpdateService({http.Client? client}) : _client = client ?? http.Client();
 
-  /// Default application version identifier for build v1.0.4.
-  static const String currentAppVersion = '1.0.4';
+  /// Default application version identifier for build v1.1.0.
+  static const String currentAppVersion = '1.1.0';
 
   /// Queries the GitHub repository release endpoint and parses update information.
   /// Returns null if offline, request times out, or no release is found.

@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../../../../core/config/endpoint_security.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/constrained_scaffold.dart';
@@ -23,6 +22,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _geminiApiKeyController;
   bool _obscureCustomKey = true;
   bool _obscureGeminiKey = true;
+  String _appVersion = '';
 
   @override
   void initState() {
@@ -38,6 +38,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _customApiKeyController.text = widget.controller.customRecipeApiKey;
         _geminiApiKeyController.text = widget.controller.geminiApiKey;
       }
+    });
+    _loadVersion();
+  }
+
+  Future<void> _loadVersion() async {
+    final PackageInfo? packageInfo = await PackageInfo.fromPlatform()
+        .then<PackageInfo?>((PackageInfo info) => info)
+        .catchError((Object _) => null);
+
+    if (!mounted || packageInfo == null) return;
+
+    final String version = packageInfo.version.trim();
+    final String buildNumber = packageInfo.buildNumber.trim();
+    if (version.isEmpty) return;
+
+    setState(() {
+      _appVersion = buildNumber.isNotEmpty
+          ? 'v$version+$buildNumber'
+          : 'v$version';
     });
   }
 
@@ -145,6 +164,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 isDark: isDark,
                 textColor: textColor,
                 secColor: secColor,
+                appVersion: _appVersion,
               ),
               const SizedBox(height: 32.0),
             ],
@@ -622,11 +642,13 @@ class _AboutAppCard extends StatelessWidget {
   final bool isDark;
   final Color textColor;
   final Color secColor;
+  final String appVersion;
 
   const _AboutAppCard({
     required this.isDark,
     required this.textColor,
     required this.secColor,
+    required this.appVersion,
   });
 
   @override
@@ -647,7 +669,9 @@ class _AboutAppCard extends StatelessWidget {
         child: Column(
           children: <Widget>[
             Text(
-              'ListScan PRO v1.0.4',
+              appVersion.isNotEmpty
+                  ? 'ListScan PRO $appVersion'
+                  : 'ListScan PRO',
               style: TextStyle(
                 fontSize: 14.0,
                 fontWeight: FontWeight.w700,
