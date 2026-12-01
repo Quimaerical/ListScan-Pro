@@ -202,6 +202,105 @@ class ShoppingListsController extends ChangeNotifier {
     return newList;
   }
 
+  /// Creates an independent sublist copied from [sourceList] containing only
+  /// the items whose IDs are in [selectedItemIds], preserving original order
+  /// and generating fresh UUIDs so the source list remains untouched.
+  Future<ShoppingList> createSublistFromSelection({
+    required ShoppingList sourceList,
+    required Set<String> selectedItemIds,
+    required String title,
+    bool includeNotes = false,
+    bool resetCompleted = true,
+  }) async {
+    final DateTime now = DateTime.now();
+    final String newListId = _uuid.v4();
+    int sortIdx = 0;
+
+    final List<ShoppingItem> copiedItems = sourceList.items
+        .where((ShoppingItem item) => selectedItemIds.contains(item.id))
+        .map(
+          (ShoppingItem item) => item.copyWith(
+            id: _uuid.v4(),
+            listId: newListId,
+            isCompleted: resetCompleted ? false : item.isCompleted,
+            sortOrder: sortIdx++,
+            createdAt: now,
+          ),
+        )
+        .toList();
+
+    final String resolvedTitle = title.trim().isEmpty
+        ? '${sourceList.title} (Sublista)'
+        : title.trim();
+
+    final ShoppingList sublist = ShoppingList(
+      id: newListId,
+      title: resolvedTitle,
+      colorIndex: sourceList.colorIndex,
+      isPinned: false,
+      isArchived: false,
+      notes: includeNotes ? sourceList.notes : null,
+      createdAt: now,
+      updatedAt: now,
+      items: copiedItems,
+    );
+
+    await repository.saveList(sublist);
+    await loadLists();
+    return sublist;
+  }
+
+  /// Copies the selected items from [sourceList] into an existing target list
+  /// identified by [targetListId], generating fresh UUIDs and appending them
+  /// at the end without altering the source list.
+  Future<int> copyItemsToList({
+    required ShoppingList sourceList,
+    required Set<String> selectedItemIds,
+    required String targetListId,
+    bool resetCompleted = true,
+  }) async {
+    final List<ShoppingItem> toCopy = sourceList.items
+        .where((ShoppingItem item) => selectedItemIds.contains(item.id))
+        .toList();
+    if (toCopy.isEmpty) return 0;
+
+    final DateTime now = DateTime.now();
+    int nextSort = _nextSortOrder(targetListId);
+
+    for (final ShoppingItem item in toCopy) {
+      final ShoppingItem cloned = item.copyWith(
+        id: _uuid.v4(),
+        listId: targetListId,
+        isCompleted: resetCompleted ? false : item.isCompleted,
+        sortOrder: nextSort++,
+        createdAt: now,
+      );
+      await repository.saveItem(cloned);
+    }
+
+    await loadLists();
+    return toCopy.length;
+  }
+
+  /// Builds an in-memory [ShoppingList] snapshot containing only the items in
+  /// [selectedItemIds] (preserving original order) for sharing or exporting
+  /// without persisting anything to SQLite.
+  ShoppingList buildTransientSelectionList({
+    required ShoppingList sourceList,
+    required Set<String> selectedItemIds,
+    bool includeNotes = true,
+  }) {
+    final List<ShoppingItem> selectedItems = sourceList.items
+        .where((ShoppingItem item) => selectedItemIds.contains(item.id))
+        .toList();
+
+    return sourceList.copyWith(
+      notes: includeNotes ? sourceList.notes : null,
+      clearNotes: !includeNotes,
+      items: selectedItems,
+    );
+  }
+
   Future<void> updateList(ShoppingList list) async {
     await repository.saveList(list.copyWith(updatedAt: DateTime.now()));
     await loadLists();
