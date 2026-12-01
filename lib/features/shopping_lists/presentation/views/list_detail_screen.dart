@@ -6,10 +6,13 @@ import '../../domain/models/shopping_item.dart';
 import '../../domain/models/shopping_list.dart';
 import '../controllers/shopping_lists_controller.dart';
 import '../widgets/color_picker_palette.dart';
+import '../widgets/copy_to_list_sheet.dart';
+import '../widgets/create_sublist_dialog.dart';
 import '../widgets/export_import_sheet.dart';
 import '../widgets/list_separator_tile.dart';
 import '../widgets/quick_add_bar.dart';
 import '../widgets/recipe_notes_card.dart';
+import '../widgets/selection_action_bar.dart';
 import '../widgets/shopping_item_tile.dart';
 import '../../../ocr_scan/presentation/views/scan_list_screen.dart';
 import '../../../recipes/data/services/web_recipe_extractor_service.dart';
@@ -37,6 +40,8 @@ class ListDetailScreen extends StatefulWidget {
 
 class _ListDetailScreenState extends State<ListDetailScreen> {
   bool _isCompletedExpanded = true;
+  bool _isSelectionMode = false;
+  final Set<String> _selectedItemIds = <String>{};
   late TextEditingController _titleController;
   final FocusNode _titleFocusNode = FocusNode();
 
@@ -264,6 +269,169 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
     );
   }
 
+  void _enterSelectionMode([String? initialItemId]) {
+    setState(() {
+      _isSelectionMode = true;
+      if (initialItemId != null) {
+        _selectedItemIds.add(initialItemId);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _isSelectionMode = false;
+      _selectedItemIds.clear();
+    });
+  }
+
+  void _toggleItemSelection(String itemId) {
+    setState(() {
+      if (_selectedItemIds.contains(itemId)) {
+        _selectedItemIds.remove(itemId);
+      } else {
+        _selectedItemIds.add(itemId);
+      }
+    });
+  }
+
+  void _toggleSelectAll(ShoppingList list) {
+    final Set<String> allIds = list.items.map((ShoppingItem i) => i.id).toSet();
+    final bool allSelected =
+        allIds.isNotEmpty && _selectedItemIds.length >= allIds.length;
+    setState(() {
+      if (allSelected) {
+        _selectedItemIds.clear();
+      } else {
+        _selectedItemIds
+          ..clear()
+          ..addAll(allIds);
+      }
+    });
+  }
+
+  Future<void> _handleCreateSublist(
+    ShoppingList sourceList,
+    PastelPalette palette,
+  ) async {
+    if (_selectedItemIds.isEmpty) return;
+
+    final List<ShoppingItem> selectedItems = sourceList.items
+        .where((ShoppingItem i) => _selectedItemIds.contains(i.id))
+        .toList();
+
+    final CreateSublistConfig? config = await CreateSublistDialog.show(
+      context: context,
+      sourceList: sourceList,
+      selectedItems: selectedItems,
+      palette: palette,
+    );
+    if (config == null || !mounted) return;
+
+    final ShoppingList newSublist = await widget.controller
+        .createSublistFromSelection(
+          sourceList: sourceList,
+          selectedItemIds: Set<String>.from(_selectedItemIds),
+          title: config.title,
+          includeNotes: config.includeNotes,
+        );
+
+    if (!mounted) return;
+    _exitSelectionMode();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Sublista "${newSublist.title}" creada.'),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'Abrir',
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (BuildContext ctx) => ListDetailScreen(
+                  listId: newSublist.id,
+                  controller: widget.controller,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleCopyToList(
+    ShoppingList sourceList,
+    PastelPalette palette,
+  ) async {
+    if (_selectedItemIds.isEmpty) return;
+
+    final List<ShoppingList> otherActiveLists = widget.controller.lists
+        .where((ShoppingList l) => l.id != sourceList.id && !l.isArchived)
+        .toList();
+
+    final ShoppingList? targetList = await CopyToListSheet.show(
+      context: context,
+      availableLists: otherActiveLists,
+      selectedCount: _selectedItemIds.length,
+      onCreateSublistFallback: () => _handleCreateSublist(sourceList, palette),
+    );
+    if (targetList == null || !mounted) return;
+
+    final int count = await widget.controller.copyItemsToList(
+      sourceList: sourceList,
+      selectedItemIds: Set<String>.from(_selectedItemIds),
+      targetListId: targetList.id,
+    );
+
+    if (!mounted) return;
+    _exitSelectionMode();
+
+    if (count > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Se enviaron $count ${count == 1 ? 'elemento' : 'elementos'} a "${targetList.title}".',
+          ),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Abrir',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (BuildContext ctx) => ListDetailScreen(
+                    listId: targetList.id,
+                    controller: widget.controller,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleShareSelected(ShoppingList sourceList) async {
+    if (_selectedItemIds.isEmpty) return;
+
+    final ShoppingList transientList = widget.controller
+        .buildTransientSelectionList(
+          sourceList: sourceList,
+          selectedItemIds: Set<String>.from(_selectedItemIds),
+        );
+
+    await ExportImportSheet.show(
+      context: context,
+      controller: widget.controller,
+      activeList: transientList,
+    );
+
+    if (mounted) {
+      _exitSelectionMode();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -294,236 +462,322 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
             .where((ShoppingItem item) => item.isCompleted)
             .toList();
 
-        return ConstrainedScaffold(
-          backgroundColor: isDark
-              ? AppColors.scaffoldDark
-              : palette.backgroundColor(false).withValues(alpha: 0.35),
-          appBar: AppBar(
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_ios_new_rounded),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            title: Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _titleController,
-                    focusNode: _titleFocusNode,
-                    textCapitalization: TextCapitalization.sentences,
-                    style: TextStyle(
-                      fontSize: 20.0,
-                      fontWeight: FontWeight.w700,
-                      color: textColor,
-                      letterSpacing: -0.4,
+        final bool allSelected =
+            list.items.isNotEmpty &&
+            _selectedItemIds.length >= list.items.length;
+
+        return PopScope(
+          canPop: !_isSelectionMode,
+          onPopInvokedWithResult: (bool didPop, _) {
+            if (!didPop && _isSelectionMode) {
+              _exitSelectionMode();
+            }
+          },
+          child: ConstrainedScaffold(
+            backgroundColor: isDark
+                ? AppColors.scaffoldDark
+                : palette.backgroundColor(false).withValues(alpha: 0.35),
+            appBar: _isSelectionMode
+                ? AppBar(
+                    leading: IconButton(
+                      tooltip: 'Cancelar selección',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: _exitSelectionMode,
                     ),
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                      hintText: 'Título de la lista',
-                    ),
-                    onSubmitted: _handleTitleChange,
-                  ),
-                ),
-                if (list.hasPrices)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8.0,
-                      vertical: 3.5,
-                    ),
-                    margin: const EdgeInsets.only(left: 6.0),
-                    decoration: BoxDecoration(
-                      color: accentColor.withValues(
-                        alpha: isDark ? 0.22 : 0.14,
-                      ),
-                      borderRadius: BorderRadius.circular(10.0),
-                      border: Border.all(
-                        color: accentColor.withValues(
-                          alpha: isDark ? 0.40 : 0.30,
-                        ),
-                        width: 0.8,
+                    title: Text(
+                      _selectedItemIds.length == 1
+                          ? '1 seleccionado'
+                          : '${_selectedItemIds.length} seleccionados',
+                      style: TextStyle(
+                        fontSize: 19.0,
+                        fontWeight: FontWeight.w700,
+                        color: textColor,
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.receipt_long_rounded,
-                          size: 13.0,
+                    actions: <Widget>[
+                      IconButton(
+                        tooltip: allSelected
+                            ? 'Deseleccionar todo'
+                            : 'Seleccionar todo',
+                        icon: Icon(
+                          allSelected
+                              ? Icons.deselect_rounded
+                              : Icons.select_all_rounded,
                           color: accentColor,
                         ),
-                        const SizedBox(width: 4.0),
-                        Text(
-                          'Total: \$${list.totalPrice.toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontSize: 12.0,
-                            fontWeight: FontWeight.w800,
-                            color: accentColor,
+                        onPressed: () => _toggleSelectAll(list),
+                      ),
+                    ],
+                  )
+                : AppBar(
+                    leading: IconButton(
+                      icon: const Icon(Icons.arrow_back_ios_new_rounded),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    title: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            controller: _titleController,
+                            focusNode: _titleFocusNode,
+                            textCapitalization: TextCapitalization.sentences,
+                            style: TextStyle(
+                              fontSize: 20.0,
+                              fontWeight: FontWeight.w700,
+                              color: textColor,
+                              letterSpacing: -0.4,
+                            ),
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              contentPadding: EdgeInsets.zero,
+                              hintText: 'Título de la lista',
+                            ),
+                            onSubmitted: _handleTitleChange,
                           ),
                         ),
+                        if (list.hasPrices)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8.0,
+                              vertical: 3.5,
+                            ),
+                            margin: const EdgeInsets.only(left: 6.0),
+                            decoration: BoxDecoration(
+                              color: accentColor.withValues(
+                                alpha: isDark ? 0.22 : 0.14,
+                              ),
+                              borderRadius: BorderRadius.circular(10.0),
+                              border: Border.all(
+                                color: accentColor.withValues(
+                                  alpha: isDark ? 0.40 : 0.30,
+                                ),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.receipt_long_rounded,
+                                  size: 13.0,
+                                  color: accentColor,
+                                ),
+                                const SizedBox(width: 4.0),
+                                Text(
+                                  'Total: \$${list.totalPrice.toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                    fontSize: 12.0,
+                                    fontWeight: FontWeight.w800,
+                                    color: accentColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                       ],
                     ),
+                    actions: <Widget>[
+                      // Toggle Pin
+                      IconButton(
+                        tooltip: list.isPinned ? 'Desfijar' : 'Fijar',
+                        icon: Icon(
+                          list.isPinned
+                              ? Icons.push_pin
+                              : Icons.push_pin_outlined,
+                          color: list.isPinned ? accentColor : textColor,
+                        ),
+                        onPressed: () => widget.controller.togglePin(list.id),
+                      ),
+
+                      // Add Separator
+                      IconButton(
+                        tooltip: 'Agregar separador',
+                        icon: const Icon(Icons.splitscreen_rounded),
+                        onPressed: _showAddSeparatorDialog,
+                      ),
+
+                      // More options popup menu
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert_rounded),
+                        onSelected: (String val) {
+                          if (val == 'select') {
+                            _enterSelectionMode();
+                          } else if (val == 'scan') {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (BuildContext ctx) => ScanListScreen(
+                                  shoppingListsController: widget.controller,
+                                  targetListId: list.id,
+                                ),
+                              ),
+                            );
+                          } else if (val == 'recipes') {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (BuildContext ctx) =>
+                                    RecipeSearchScreen(
+                                      shoppingListsController:
+                                          widget.controller,
+                                      targetListId: list.id,
+                                      targetListTitle: list.title,
+                                    ),
+                              ),
+                            );
+                          } else if (val == 'export') {
+                            ExportImportSheet.show(
+                              context: context,
+                              controller: widget.controller,
+                              activeList: list,
+                            );
+                          } else if (val == 'archive') {
+                            widget.controller.toggleArchive(
+                              list.id,
+                              list.isArchived,
+                            );
+                          } else if (val == 'delete') {
+                            _handleDeleteList();
+                          }
+                        },
+                        itemBuilder: (BuildContext ctx) =>
+                            <PopupMenuEntry<String>>[
+                              if (list.items.isNotEmpty)
+                                const PopupMenuItem<String>(
+                                  value: 'select',
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(Icons.checklist_rounded, size: 20),
+                                      SizedBox(width: 10),
+                                      Text('Seleccionar elementos'),
+                                    ],
+                                  ),
+                                ),
+                              const PopupMenuItem<String>(
+                                value: 'scan',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.document_scanner_outlined,
+                                      size: 20,
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text('Escanear con OCR'),
+                                  ],
+                                ),
+                              ),
+                              const PopupMenuItem<String>(
+                                value: 'recipes',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.restaurant_menu_rounded,
+                                      size: 20,
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text('Buscar recetas'),
+                                  ],
+                                ),
+                              ),
+                              const PopupMenuItem<String>(
+                                value: 'export',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(Icons.ios_share_rounded, size: 20),
+                                    SizedBox(width: 10),
+                                    Text('Exportar o compartir'),
+                                  ],
+                                ),
+                              ),
+                              const PopupMenuDivider(),
+                              PopupMenuItem<String>(
+                                value: 'archive',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      list.isArchived
+                                          ? Icons.unarchive_outlined
+                                          : Icons.archive_outlined,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      list.isArchived
+                                          ? 'Desarchivar'
+                                          : 'Archivar',
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const PopupMenuItem<String>(
+                                value: 'delete',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.delete_outline_rounded,
+                                      color: Colors.red,
+                                      size: 20,
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text(
+                                      'Eliminar lista',
+                                      style: TextStyle(color: Colors.red),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                      ),
+                    ],
                   ),
-              ],
-            ),
-            actions: <Widget>[
-              // Toggle Pin
-              IconButton(
-                tooltip: list.isPinned ? 'Desfijar' : 'Fijar',
-                icon: Icon(
-                  list.isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-                  color: list.isPinned ? accentColor : textColor,
+            bottomNavigationBar: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.only(
+                  left: 8.0,
+                  right: 8.0,
+                  bottom: 8.0,
                 ),
-                onPressed: () => widget.controller.togglePin(list.id),
-              ),
-
-              // Add Separator
-              IconButton(
-                tooltip: 'Agregar separador',
-                icon: const Icon(Icons.splitscreen_rounded),
-                onPressed: _showAddSeparatorDialog,
-              ),
-
-              // More options popup menu
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert_rounded),
-                onSelected: (String val) {
-                  if (val == 'scan') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (BuildContext ctx) => ScanListScreen(
-                          shoppingListsController: widget.controller,
-                          targetListId: list.id,
-                        ),
+                child: _isSelectionMode
+                    ? SelectionActionBar(
+                        palette: palette,
+                        selectedCount: _selectedItemIds.length,
+                        onCreateSublist: () =>
+                            _handleCreateSublist(list, palette),
+                        onCopyToList: () => _handleCopyToList(list, palette),
+                        onShareSelected: () => _handleShareSelected(list),
+                      )
+                    : QuickAddBar(
+                        palette: palette,
+                        onFetchSuggestions:
+                            widget.controller.getProductSuggestions,
+                        onAdd: (String name, String? quantity) {
+                          widget.controller.addItem(
+                            list.id,
+                            name,
+                            quantity: quantity,
+                          );
+                        },
+                        onImportLink: (String url) {
+                          _handleSmartLinkImport(context, list, url);
+                        },
+                        onImportMarkdown: (String markdownContent) async {
+                          final int count = await widget.controller
+                              .importMarkdownIntoList(list.id, markdownContent);
+                          if (context.mounted && count > 0) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Se importaron $count elementos desde el texto.',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        },
                       ),
-                    );
-                  } else if (val == 'recipes') {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (BuildContext ctx) => RecipeSearchScreen(
-                          shoppingListsController: widget.controller,
-                          targetListId: list.id,
-                          targetListTitle: list.title,
-                        ),
-                      ),
-                    );
-                  } else if (val == 'export') {
-                    ExportImportSheet.show(
-                      context: context,
-                      controller: widget.controller,
-                      activeList: list,
-                    );
-                  } else if (val == 'archive') {
-                    widget.controller.toggleArchive(list.id, list.isArchived);
-                  } else if (val == 'delete') {
-                    _handleDeleteList();
-                  }
-                },
-                itemBuilder: (BuildContext ctx) => <PopupMenuEntry<String>>[
-                  const PopupMenuItem<String>(
-                    value: 'scan',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(Icons.document_scanner_outlined, size: 20),
-                        SizedBox(width: 10),
-                        Text('Escanear con OCR'),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem<String>(
-                    value: 'recipes',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(Icons.restaurant_menu_rounded, size: 20),
-                        SizedBox(width: 10),
-                        Text('Buscar recetas'),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem<String>(
-                    value: 'export',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(Icons.ios_share_rounded, size: 20),
-                        SizedBox(width: 10),
-                        Text('Exportar o compartir'),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem<String>(
-                    value: 'archive',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          list.isArchived
-                              ? Icons.unarchive_outlined
-                              : Icons.archive_outlined,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(list.isArchived ? 'Desarchivar' : 'Archivar'),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem<String>(
-                    value: 'delete',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          Icons.delete_outline_rounded,
-                          color: Colors.red,
-                          size: 20,
-                        ),
-                        SizedBox(width: 10),
-                        Text(
-                          'Eliminar lista',
-                          style: TextStyle(color: Colors.red),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          bottomNavigationBar: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.only(
-                left: 8.0,
-                right: 8.0,
-                bottom: 8.0,
-              ),
-              child: QuickAddBar(
-                palette: palette,
-                onFetchSuggestions: widget.controller.getProductSuggestions,
-                onAdd: (String name, String? quantity) {
-                  widget.controller.addItem(list.id, name, quantity: quantity);
-                },
-                onImportLink: (String url) {
-                  _handleSmartLinkImport(context, list, url);
-                },
-                onImportMarkdown: (String markdownContent) async {
-                  final int count = await widget.controller.importMarkdownIntoList(
-                    list.id,
-                    markdownContent,
-                  );
-                  if (context.mounted && count > 0) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Se importaron $count elementos desde el texto.',
-                        ),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  }
-                },
               ),
             ),
-          ),
           body: Column(
             children: <Widget>[
               // Color Picker Palette Row
@@ -683,6 +937,12 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
                               ListSeparatorTile(
                                 item: item,
                                 palette: palette,
+                                isSelectionMode: _isSelectionMode,
+                                isSelected: _selectedItemIds.contains(item.id),
+                                onToggleSelect: () =>
+                                    _toggleItemSelection(item.id),
+                                onLongPress: () =>
+                                    _enterSelectionMode(item.id),
                                 onRename: () =>
                                     _showRenameSeparatorDialog(item),
                                 onDelete: () => widget.controller.deleteItem(
@@ -694,6 +954,12 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
                               ShoppingItemTile(
                                 item: item,
                                 palette: palette,
+                                isSelectionMode: _isSelectionMode,
+                                isSelected: _selectedItemIds.contains(item.id),
+                                onToggleSelect: () =>
+                                    _toggleItemSelection(item.id),
+                                onLongPress: () =>
+                                    _enterSelectionMode(item.id),
                                 onToggleCompleted: (bool val) {
                                   widget.controller.toggleItem(
                                     list.id,
@@ -767,6 +1033,14 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
                                 ShoppingItemTile(
                                   item: item,
                                   palette: palette,
+                                  isSelectionMode: _isSelectionMode,
+                                  isSelected: _selectedItemIds.contains(
+                                    item.id,
+                                  ),
+                                  onToggleSelect: () =>
+                                      _toggleItemSelection(item.id),
+                                  onLongPress: () =>
+                                      _enterSelectionMode(item.id),
                                   onToggleCompleted: (bool val) {
                                     widget.controller.toggleItem(
                                       list.id,
@@ -802,7 +1076,8 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
               ),
             ],
           ),
-        );
+        ),
+      );
       },
     );
   }
